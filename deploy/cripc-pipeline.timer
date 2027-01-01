@@ -1,0 +1,12 @@
+[Unit]
+Description=Run CRIPC Pipeline every 2 minutes for incremental intelligence
+
+[Timer]
+OnBootSec=25s
+OnUnitActiveSec=2min
+AccuracySec=10s
+RandomizedDelaySec=8
+Unit=cripc-pipeline.service
+
+[Install]
+WantedBy=timers.target

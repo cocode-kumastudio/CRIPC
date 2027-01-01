@@ -1,0 +1,20 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ['3.11', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Pipeline unit tests (pure stdlib, no third-party deps)
+        run: python -m unittest discover -s pipeline -p 'test_*.py' -v
+      - name: Server HTTP integration tests
+        run: python -m unittest discover -s server -p 'test_*.py' -v

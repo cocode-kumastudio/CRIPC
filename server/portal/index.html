@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CRIPC · Cocode Risk IP Center — 酷码工作室旗下开源风险 IP 情报库</title>
+  <meta name="description" content="CRIPC（Cocode Risk IP Center）是酷码工作室旗下的开源风险 IP 情报中心。全明文可审计、Ed25519 签名分发、多源交叉与分级防误伤，永久 100% 免费。">
+  <link rel="icon" href="assets/favicon.png" type="image/png">
+  <link rel="stylesheet" href="assets/style.css?v=20270101a">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="/" aria-label="CRIPC 首页">
+        <img src="assets/brand-logo-light.png" alt="CRIPC · 酷码工作室旗下品牌" width="284" height="60">
+      </a>
+      <nav class="main-nav" aria-label="主导航">
+        <a href="#stats">实时概览</a>
+        <a href="#lookup">IP 查询</a>
+        <a href="#feeds">订阅下载</a>
+        <a href="#integration">接入指南</a>
+        <a href="#sources">数据源</a>
+        <a class="nav-out" href="https://waf.kuma2.cn/" target="_blank" rel="noopener">KWAF 官网 ↗</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="wrap hero-grid">
+        <div class="hero-copy">
+          <div class="eyebrow">COCODE RISK IP CENTER · 开源威胁情报基础设施</div>
+          <h1>让每一台服务器都站在<br><span>全网联防的情报网络</span>上</h1>
+          <p class="lead">CRIPC 聚合许可证干净的公开威胁源与酷码官方节点真实攻击拦截信号，以多源交叉验证、动态 TTL 老化与严格白名单机制控制误伤，通过 Ed25519 签名与哈希链增量分发。数据永久免费、完全公开，可被任何防火墙使用。</p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="#lookup">立即查询 IP</a>
+            <a class="btn btn-outline" href="#integration">查看接入方法</a>
+          </div>
+          <div class="hero-badges">
+            <span class="pill pill-blue">永久 100% 免费</span>
+            <span class="pill">数据 CC BY 4.0 · 代码 Apache-2.0</span>
+            <span class="pill">无收费 Key</span>
+          </div>
+        </div>
+
+        <div class="stats-card" id="stats">
+          <div class="stats-head">
+            <div>
+              <div class="stats-title">情报库实时概览</div>
+              <div class="stats-sub" id="statsUpdated">正在加载最新签名状态...</div>
+            </div>
+            <span class="live-dot" id="statsDot" title="在线状态"></span>
+          </div>
+          <div class="big-metrics">
+            <div class="big-metric">
+              <div class="big-num" id="mTotalIps">--</div>
+              <div class="big-label">独立风险 IP 总数</div>
+            </div>
+            <div class="big-metric">
+              <div class="big-num accent" id="mBlockPool">--</div>
+              <div class="big-label">默认高分拦截池（≥85）</div>
+            </div>
+          </div>
+          <div class="cat-grid" id="catGrid">
+            <div class="cat-cell"><div class="cat-name">Web 攻击</div><div class="cat-val" id="cnt-webattack">--</div></div>
+            <div class="cat-cell"><div class="cat-name">僵尸网络 C2</div><div class="cat-val" id="cnt-c2">--</div></div>
+            <div class="cat-cell"><div class="cat-name">扫描与爆破</div><div class="cat-val" id="cnt-scanner">--</div></div>
+            <div class="cat-cell"><div class="cat-name">DROP 网段</div><div class="cat-val" id="cnt-drop-cidr">--</div></div>
+            <div class="cat-cell"><div class="cat-name">Tor 出口</div><div class="cat-val" id="cnt-tor-exit">--</div></div>
+          </div>
+          <div class="stats-foot">当前数据序列号 seq：<code id="mSeq">--</code> · 每 2 分钟更新增量，外部源 4 小时刷新</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="lookup">
+      <div class="wrap">
+        <div class="sec-head">
+          <h2>IP 信誉公开查询</h2>
+          <p>透明查询任意 IP 在 CRIPC 中的评分、分类、命中来源与证据，无查询门槛。</p>
+        </div>
+        <div class="lookup-box">
+          <form id="lookupForm" class="lookup-form">
+            <input type="text" id="lookupInput" placeholder="输入 IPv4 或 IPv6 地址，例如 185.220.101.1" autocomplete="off" spellcheck="false" maxlength="64">
+            <button type="submit" class="btn btn-primary" id="lookupBtn">查询信誉</button>
+          </form>
+          <div class="lookup-hint">支持深链分享：<code>https://cripc.kuma2.cn/?ip=1.2.3.4</code> · 查询结果实时读取本节点已签名同步的数据库</div>
+          <div id="lookupResult" class="lookup-result" hidden></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-sky" id="feeds">
+      <div class="wrap">
+        <div class="sec-head">
+          <h2>签名快照与分类订阅</h2>
+          <p>静态快照由 Nginx 直接分发，支持高并发下载。每个分类文件独立计算 SHA-256 并写入经 Ed25519 签名的 manifest。</p>
+        </div>
+        <div class="manifest-bar">
+          <div>全量清单：<a href="/feed/v1/manifest.json" target="_blank"><code>/feed/v1/manifest.json</code></a></div>
+          <div>Ed25519 签名：<a href="/feed/v1/manifest.sig" target="_blank"><code>/feed/v1/manifest.sig</code></a></div>
+          <div>签名公钥 ID：<code id="pubkeyId">ed25519</code></div>
+        </div>
+        <div class="feed-cards" id="feedCards"></div>
+      </div>
+    </section>
+
+    <section class="section" id="integration">
+      <div class="wrap">
+        <div class="sec-head">
+          <h2>接入方式</h2>
+          <p>无论你是否使用 KWAF，都能永久免费接入 CRIPC。</p>
+        </div>
+        <div class="tabs" role="tablist">
+          <button type="button" class="tab active" data-tab="kwaf">KWAF 原生接入（推荐）</button>
+          <button type="button" class="tab" data-tab="curl">curl / 脚本拉取验签</button>
+          <button type="button" class="tab" data-tab="ipset">iptables / ipset 通用封禁</button>
+        </div>
+        <div class="tab-panel" id="tab-kwaf">
+          <div class="grid-2">
+            <div>
+              <h3>宝塔面板一键开启分钟级联防</h3>
+              <p>1. 将 KWAF 升级到最新版本（面板顶栏点击版本号即可检查更新并一键升级）。</p>
+              <p>2. 进入 <strong>封禁与白名单 → 风险 IP 库（CRIPC）</strong> 卡片。</p>
+              <p>3. 打开订阅开关，保持默认「均衡」档位即可生效。默认每 90 秒拉取一次签名哈希链增量，只传变化条目。</p>
+            </div>
+            <div class="callout">
+              <strong>分级防误伤默认行为</strong>
+              <ul>
+                <li>均衡档：拦截 <code>c2</code>、<code>drop-cidr</code> 与 <code>webattack ≥ 85</code>；低分 Web 攻击只打标签；扫描器只收紧 CC 频率权重；Tor 出口仅标签。</li>
+                <li>严格档：Web 攻击 <code>≥ 60</code> 也拦截，CC 加权更高。</li>
+                <li>仅观察档：任何分类都不拦截，只记录命中标签。</li>
+                <li>你的本地白名单、已验证搜索引擎蜘蛛、站点观察模式永远优先豁免。</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+        <div class="tab-panel" id="tab-curl" hidden>
+          <div class="code-block">
+            <button class="copy-btn" data-copy="curlCode">复制</button>
+<pre id="curlCode"># 1. 下载清单与签名并验签（Ed25519，公钥为 CRIPC 官方公钥）
+curl -fsSL https://cripc.kuma2.cn/feed/v1/manifest.json -o manifest.json
+curl -fsSL https://cripc.kuma2.cn/feed/v1/manifest.sig -o manifest.sig
+openssl pkeyutl -verify -pubin -inkey cripc_pubkey.pem -rawin -in manifest.json -sigfile manifest.sig
+
+# 2. 按 manifest.json 中的 sha256 核对分类文件后下载
+curl -fsSL https://cripc.kuma2.cn/feed/v1/webattack.json -o webattack.json
+
+# 3. 单 IP 查询与增量拉取（公共增量调用最低间隔 5 分钟，永久免费）
+curl -fsSL "https://cripc.kuma2.cn/api/lookup?ip=1.2.3.4"
+curl -fsSL "https://cripc.kuma2.cn/api/delta?since=0"</pre>
+          </div>
+        </div>
+        <div class="tab-panel" id="tab-ipset" hidden>
+          <div class="callout warn" style="margin-bottom:14px">请只把 <code>score ≥ 85</code> 的高分 IP 加入 DROP，切勿把 scanner 或 tor-exit 直接全量 DROP，以免误伤正常业务或 Tor 访客。</div>
+          <div class="code-block">
+            <button class="copy-btn" data-copy="ipsetCode">复制</button>
+<pre id="ipsetCode"># 拉取 webattack 并筛选 score >= 85 的高分条目导入 ipset（每分钟最多执行一次即可，无需频繁重刷）
+apt-get install -y ipset curl python3
+ipset create cripc_high hash:ip timeout 86400 -exist
+curl -fsSL https://cripc.kuma2.cn/feed/v1/webattack.json | python3 -c '
+import sys, json, subprocess
+data = json.load(sys.stdin)
+for e in data.get("entries", []):
+    if e.get("score", 0) >= 85 and "/" not in e["value"]:
+        subprocess.run(["ipset", "add", "cripc_high", e["value"], "-exist"], check=False)
+'
+iptables -I INPUT -m set --match-set cripc_high src -j DROP</pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-sky" id="sources">
+      <div class="wrap">
+        <div class="sec-head">
+          <h2>数据源与许可证透明度</h2>
+          <p>我们拒绝来源不明、禁止转载或已停止更新的黑名单。下表实时反映各上游源的最新拉取与采用状态。</p>
+        </div>
+        <div class="table-wrap">
+          <table class="src-table">
+            <thead><tr><th>上游源</th><th>定位</th><th>采用条数</th><th>状态</th><th>来源与署名</th></tr></thead>
+            <tbody id="sourcesBody"><tr><td colspan="5" class="muted center">加载中...</td></tr></tbody>
+          </table>
+        </div>
+        <p class="src-note">已明确排除：GreenSnow（严禁转载）、DShield（CC BY-NC-SA 限制）、Data-Shield（GPL-3.0 传染性）、FireHOL 聚合（上游权属混合）、MyIP.ms、BotScout 以及 Feodo 公开静态过期表（详见仓库 <code>SOURCES.md</code>）。</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-grid">
+      <div>
+        <img src="assets/brand-logo-dark.png" alt="CRIPC · 酷码工作室旗下品牌" width="284" height="60" class="footer-logo">
+        <p class="footer-desc">酷码工作室（Cocode）旗下开源风险 IP 情报品牌。<br>永久免费、全明文公开、Ed25519 签名分发，为开源安全生态提供可信基础设施。</p>
+      </div>
+      <div class="footer-links">
+        <div class="fl-title">链接</div>
+        <a href="https://waf.kuma2.cn/" target="_blank" rel="noopener">KWAF 智能防护系统</a>
+        <a href="/feed/v1/manifest.json">订阅清单</a>
+        <a href="https://github.com/cocode-kumastudio/CRIPC" target="_blank" rel="noopener">GitHub 开源仓库</a>
+      </div>
+    </div>
+    <div class="wrap footer-bottom">© Cocode Risk IP Center · 酷码工作室旗下品牌 · 数据 CC BY 4.0 / 代码 Apache-2.0</div>
+  </footer>
+  <script src="assets/app.js?v=20270101a"></script>
+</body>
+</html>

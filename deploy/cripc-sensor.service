@@ -1,0 +1,11 @@
+[Unit]
+Description=CRIPC Official Node Intelligence Push Client
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /www/server/cripc-sensor/push_official_client.py --server-id 103
+TimeoutStartSec=90
+NoNewPrivileges=true
+PrivateTmp=true

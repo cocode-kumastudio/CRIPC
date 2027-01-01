@@ -1,0 +1,13 @@
+[Unit]
+Description=CRIPC Intelligence Aggregation and Ed25519 Signing Pipeline
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/www/server/cripc/app/pipeline
+ExecStart=/usr/bin/python3 /www/server/cripc/app/pipeline/aggregate.py --data-dir /www/server/cripc/data --feed-dir /www/wwwroot/cripc.kuma2.cn/feed/v1 --key /www/server/cripc/keys/ed25519_private.pem --official-events /www/server/kwaf/logs/events.jsonl --kwaf-config /www/server/kwaf/config.json
+TimeoutStartSec=180
+NoNewPrivileges=true
+PrivateTmp=true
