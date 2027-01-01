@@ -118,6 +118,24 @@
     return map[c] || c;
   }
 
+  function renderCleanResult(ip) {
+    return '<div class="lr-clean">' +
+      '<div class="lr-clean-icon">' +
+        '<svg viewBox="0 0 80 80" width="76" height="76" aria-hidden="true">' +
+          '<circle class="lc-halo" cx="40" cy="40" r="36" fill="none" stroke="#22c55e" stroke-width="2"/>' +
+          '<circle class="lc-bg" cx="40" cy="40" r="32" fill="#dcfce7"/>' +
+          '<circle class="lc-ring" cx="40" cy="40" r="32" fill="none" stroke="#16a34a" stroke-width="3.5" stroke-linecap="round" transform="rotate(-90 40 40)"/>' +
+          '<path class="lc-check" d="M26 41.5 L36.5 52 L55 30.5" fill="none" stroke="#15803d" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>' +
+        '</svg>' +
+      '</div>' +
+      '<div class="lr-clean-body">' +
+        '<div class="lr-clean-ip">' + escapeHtml(ip) + '</div>' +
+        '<div class="lr-clean-pill"><span class="lc-dot"></span>未收录 · 当前 CRIPC 库内无风险记录</div>' +
+        '<p class="lr-clean-note">该 IP 未出现在已发布的任何风险分类中。未收录不等于绝对安全，也不排除曾命中或即将入库。</p>' +
+      '</div>' +
+    '</div>';
+  }
+
   function renderScoreMeter(rep, risk) {
     rep = Math.max(0, Math.min(100, parseInt(rep, 10) || 0));
     var color, bg, border, label;
@@ -156,9 +174,7 @@
       btn.disabled = false;
       btn.textContent = '查询信誉';
       if (!data.found) {
-        resultBox.innerHTML = '<div class="lr-top"><div><div class="lr-ip">' + escapeHtml(data.ip) + '</div></div>' +
-          renderScoreMeter(100, null) + '</div>' +
-          '<div class="empty-state">CRIPC 当前已发布库中未收录 <code>' + escapeHtml(data.ip) + '</code>（信誉分满分 100）。未收录不等于绝对安全，也不排除曾命中或即将入库。</div>';
+        resultBox.innerHTML = renderCleanResult(data.ip);
         return;
       }
       var first = data.entries[0] || {};
