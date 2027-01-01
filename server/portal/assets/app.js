@@ -118,6 +118,27 @@
     return map[c] || c;
   }
 
+  function renderScoreMeter(rep, risk) {
+    rep = Math.max(0, Math.min(100, parseInt(rep, 10) || 0));
+    var color, bg, border, label;
+    if (rep >= 70) {
+      color = '#15803d'; bg = '#dcfce7'; border = '#86efac'; label = '信誉良好 · 安全';
+    } else if (rep >= 40) {
+      color = '#b45309'; bg = '#fef3c7'; border = '#fcd34d'; label = '信誉一般 · 存在风险记录';
+    } else {
+      color = '#b91c1c'; bg = '#fee2e2'; border = '#fca5a5'; label = '高危风险 · 谨慎/拦截';
+    }
+    var riskText = risk === null ? '未命中已发布情报库' : ('原始最高风险值 ' + risk + '/100（风险值越高越危险）');
+    return '<div class="lr-meter" title="信誉分 = 100 - 最高风险值；分数越高越安全，满分 100 为绿色">' +
+      '<div class="lr-meter-head"><div><span class="lr-meter-val" style="color:' + color + '">' + rep + '</span>' +
+      '<span class="lr-meter-max"> / 100</span></div>' +
+      '<span class="lr-meter-pill" style="color:' + color + ';background:' + bg + ';border-color:' + border + '">' + label + '</span></div>' +
+      '<div class="lr-bar"><div class="lr-bar-fill" style="width:' + rep + '%;background:' + color + '"></div></div>' +
+      '<div class="lr-meter-scale"><span>0 高危</span><span>40</span><span>70</span><span>100 安全</span></div>' +
+      '<small class="lr-meter-sub">CRIPC 综合信誉分（满分绿色最安全，越低越危险）<br>' + escapeHtml(riskText) + '</small>' +
+      '</div>';
+  }
+
   function doLookup(ip) {
     var resultBox = document.getElementById('lookupResult');
     var btn = document.getElementById('lookupBtn');
@@ -135,7 +156,9 @@
       btn.disabled = false;
       btn.textContent = '查询信誉';
       if (!data.found) {
-        resultBox.innerHTML = '<div class="empty-state">CRIPC 当前已发布库中未收录 <code>' + escapeHtml(data.ip) + '</code>。未收录不等于绝对安全，也不排除曾命中或即将入库。</div>';
+        resultBox.innerHTML = '<div class="lr-top"><div><div class="lr-ip">' + escapeHtml(data.ip) + '</div></div>' +
+          renderScoreMeter(100, null) + '</div>' +
+          '<div class="empty-state">CRIPC 当前已发布库中未收录 <code>' + escapeHtml(data.ip) + '</code>（信誉分满分 100）。未收录不等于绝对安全，也不排除曾命中或即将入库。</div>';
         return;
       }
       var first = data.entries[0] || {};
@@ -152,7 +175,7 @@
         var e = data.entries[i];
         var srcTags = (e.sources || []).map(function (s) { return '<span class="tag">' + escapeHtml(s) + '</span>'; }).join('');
         itemsHtml += '<div class="ev-item">' +
-          '<div class="ev-head"><span>' + escapeHtml(catLabel(e.category)) + ' · 分数 ' + e.score + '</span><span>' + (e.block_in_balanced ? '默认拦截' : '标签/观察层') + '</span></div>' +
+          '<div class="ev-head"><span>' + escapeHtml(catLabel(e.category)) + ' · 风险值 ' + e.score + '/100</span><span>' + (e.block_in_balanced ? '默认拦截' : '标签/观察层') + '</span></div>' +
           '<div style="margin-top:.4rem">' + srcTags + '</div>' +
           '<div class="ev-meta">证据说明：' + escapeHtml(e.evidence || '-') + '</div>' +
           '<div class="ev-meta">最近活跃：' + fmtTime(e.last_seen) + ' · TTL 到期参考：' + fmtTime(e.expires_at) + '</div>' +
@@ -161,7 +184,7 @@
 
       resultBox.innerHTML = '<div class="lr-top">' +
         '<div><div class="lr-ip">' + escapeHtml(data.ip) + '</div><div style="margin-top:.55rem">' + badges + '</div></div>' +
-        '<div class="lr-score">' + data.max_score + '<small>CRIPC 综合最高分（满分 100）</small></div>' +
+        renderScoreMeter(Math.max(0, Math.min(100, 100 - (data.max_score || 0))), data.max_score || 0) +
         '</div><div class="ev-list">' + itemsHtml + '</div>';
     }).catch(function (err) {
       btn.disabled = false;

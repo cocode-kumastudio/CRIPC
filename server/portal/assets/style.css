@@ -85,6 +85,15 @@ h1 span { color: var(--blue); }
 .lr-ip { font-size: 1.35rem; font-weight: 800; font-family: Consolas, monospace; }
 .lr-score { font-size: 2.2rem; font-weight: 800; color: var(--ink); line-height: 1; }
 .lr-score small { display: block; font-size: .75rem; font-weight: 400; color: var(--text); margin-top: .3rem; }
+.lr-meter { width: 280px; max-width: 100%; flex: 0 1 280px; background: #fff; border: 1px solid var(--line); border-radius: .55rem; padding: .8rem 1rem; }
+.lr-meter-head { display: flex; align-items: center; justify-content: space-between; gap: .6rem; }
+.lr-meter-val { font-size: 2rem; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+.lr-meter-max { font-size: .85rem; font-weight: 600; color: var(--text); }
+.lr-meter-pill { font-size: .74rem; font-weight: 700; padding: .18rem .5rem; border-radius: 99px; border: 1px solid; white-space: nowrap; }
+.lr-bar { margin-top: .65rem; height: 10px; border-radius: 99px; background: #e5e7eb; overflow: hidden; }
+.lr-bar-fill { height: 100%; border-radius: 99px; transition: width .35s ease; }
+.lr-meter-scale { display: flex; justify-content: space-between; font-size: .68rem; color: var(--text); margin-top: .28rem; }
+.lr-meter-sub { display: block; font-size: .73rem; line-height: 1.5; color: var(--text); margin-top: .4rem; }
 .ev-list { display: grid; gap: .65rem; }
 .ev-item { background: var(--sky); border: 1px solid var(--line); border-radius: .45rem; padding: .8rem 1rem; }
 .ev-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem; font-weight: 700; }
