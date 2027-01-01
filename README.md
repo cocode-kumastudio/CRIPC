@@ -66,6 +66,25 @@ curl -fsSL "https://cripc.kuma2.cn/api/stats"
 curl -fsSL "https://cripc.kuma2.cn/api/delta?since=0"
 ```
 
+
+## 官方信任根（Ed25519 公钥）与离线验签
+
+CRIPC 快照与增量链头使用 Ed25519 签名，私钥离线保管于官方签名机、不部署在公网 Web/API 进程上。任何人都可以独立验证下载到的情报是否真实出自官方且未被篡改：
+
+- **官方 Ed25519 公钥（Raw 32 字节 Hex）**：`3dcb3800459e733e2164a9fce352d74722e630957239e8a9a20a53beba59f8cc`
+- **公钥指纹（SHA-256 前 32 位 Hex）**：`74454cb87d2493dd84fcd8f640c1e220`
+- **公开源码仓库**：<https://github.com/cocode-kumastudio/CRIPC>
+
+使用仓库自带纯标准库脚本一键校验链头签名、快照签名与五个分类文件的 SHA-256：
+
+```bash
+git clone https://github.com/cocode-kumastudio/CRIPC.git
+cd CRIPC
+python3 deploy/verify_feed.py --pubkey-hex 3dcb3800459e733e2164a9fce352d74722e630957239e8a9a20a53beba59f8cc
+```
+
+> 接入提示：门户与 API 域名启用了 Cloudflare 浏览器完整性防护，直接使用默认 `Python-urllib/x.y` User-Agent 的脚本可能被边缘节点返回 403（error code 1010）。第三方客户端请携带清晰的 User-Agent（如 `MyFirewall-CRIPC/1.0`），KWAF 原生客户端使用 `KWAF-CRIPC/<版本>` 并享有分钟级增量通道。
+
 ## 分类与默认处置（KWAF 均衡档）
 
 | 分类文件 | 内容 | 均衡档（默认） | 严格档 | 仅观察档 |
