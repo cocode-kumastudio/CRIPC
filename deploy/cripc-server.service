@@ -17,7 +17,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true
 ProtectSystem=strict
-ReadWritePaths=/www/server/cripc/data/inbox
+ReadWritePaths=/www/server/cripc/data/inbox /www/server/cripc/data/community /www/server/cripc/data/appeals
 
 [Install]
 WantedBy=multi-user.target

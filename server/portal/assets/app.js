@@ -132,6 +132,8 @@
         '<div class="lr-clean-ip">' + escapeHtml(ip) + '</div>' +
         '<div class="lr-clean-pill"><span class="lc-dot"></span>未收录 · 当前 CRIPC 库内无风险记录</div>' +
         '<p class="lr-clean-note">该 IP 未出现在已发布的任何风险分类中。未收录不等于绝对安全，也不排除曾命中或即将入库。</p>' +
+        '<div class="lr-actions"><a class="btn btn-primary btn-sm" href="/ip/' + encodeURIComponent(ip) + '">打开独立信誉档案页 ↗</a>' +
+        '<a class="btn btn-outline btn-sm" href="/ip/' + encodeURIComponent(ip) + '#appealBox">误判申诉</a></div>' +
       '</div>' +
     '</div>';
   }
@@ -199,7 +201,9 @@
       }
 
       resultBox.innerHTML = '<div class="lr-top">' +
-        '<div><div class="lr-ip">' + escapeHtml(data.ip) + '</div><div style="margin-top:.55rem">' + badges + '</div></div>' +
+        '<div><div class="lr-ip">' + escapeHtml(data.ip) + '</div><div style="margin-top:.55rem">' + badges + '</div>' +
+        '<div class="lr-actions"><a class="btn btn-primary btn-sm" href="/ip/' + encodeURIComponent(data.ip) + '">完整信誉档案 / 历史曲线 ↗</a>' +
+        '<a class="btn btn-outline btn-sm" href="/ip/' + encodeURIComponent(data.ip) + '#appealBox">误判申诉</a></div></div>' +
         renderScoreMeter(Math.max(0, Math.min(100, 100 - (data.max_score || 0))), data.max_score || 0) +
         '</div><div class="ev-list">' + itemsHtml + '</div>';
     }).catch(function (err) {
@@ -219,6 +223,79 @@
     } catch (e) { /* ignore history errors */ }
     doLookup(ip);
   });
+
+  // 批量查询
+  var batchForm = document.getElementById('batchForm');
+  if (batchForm) {
+    batchForm.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var raw = document.getElementById('batchInput').value || '';
+      var parts = raw.split(/[\s,，;；]+/).map(function (s) { return s.trim(); }).filter(Boolean);
+      var box = document.getElementById('batchResult');
+      var btn = document.getElementById('batchBtn');
+      box.hidden = false;
+      if (!parts.length) {
+        box.innerHTML = '<div class="muted">请输入至少 1 个 IP 地址。</div>';
+        return;
+      }
+      if (parts.length > 50) {
+        box.innerHTML = '<div class="muted">单次最多查询 50 个 IP（本次输入 ' + parts.length + ' 个）。</div>';
+        return;
+      }
+      btn.disabled = true;
+      btn.textContent = '查询中...';
+      fetch('/api/lookup/batch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ips: parts })
+      }).then(function (r) { return r.json().then(function (j) { return { status: r.status, body: j }; }); }).then(function (res) {
+        btn.disabled = false;
+        btn.textContent = '批量查询';
+        var d = res.body || {};
+        if (d.quota) {
+          document.getElementById('batchQuota').textContent = '今日已用配额：' + d.quota.day_ip_used + '/' + d.quota.day_ip_limit + ' IP';
+        }
+        if (!d.ok) {
+          box.innerHTML = '<div class="muted">查询失败：' + escapeHtml(d.hint || d.error || ('HTTP ' + res.status)) + '</div>';
+          return;
+        }
+        var rows = '';
+        for (var i = 0; i < d.results.length; i++) {
+          var it = d.results[i];
+          if (it.error) {
+            rows += '<tr><td><code>' + escapeHtml(it.ip) + '</code></td><td colspan="4" class="muted">IP 格式无效</td></tr>';
+            continue;
+          }
+          var rep = it.reputation_score;
+          var color = rep >= 70 ? '#15803d' : (rep >= 40 ? '#b45309' : '#b91c1c');
+          var bg = rep >= 70 ? '#dcfce7' : (rep >= 40 ? '#fef3c7' : '#fee2e2');
+          rows += '<tr><td><a href="' + escapeHtml(it.portal_url) + '" target="_blank" rel="noopener"><code>' + escapeHtml(it.ip) + '</code> ↗</a></td>' +
+            '<td><span class="b-pill" style="color:' + color + ';background:' + bg + '">' + rep + '/100</span></td>' +
+            '<td>' + escapeHtml(it.band_label) + '</td>' +
+            '<td>' + (it.block_in_balanced ? '<span class="pill pill-red">均衡档拦截</span>' : '<span class="muted">' + (it.found ? '标签/观察层' : '未收录') + '</span>') + '</td>' +
+            '<td>' + escapeHtml((it.categories || []).join(', ') || '-') + '</td></tr>';
+        }
+        box.innerHTML = '<div class="table-wrap"><table class="src-table"><thead><tr><th>IP（点击看完整档案）</th><th>信誉分</th><th>评估结论</th><th>处置参考</th><th>命中分类</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+      }).catch(function (err) {
+        btn.disabled = false;
+        btn.textContent = '批量查询';
+        box.innerHTML = '<div class="muted">网络错误：' + escapeHtml(err.message) + '</div>';
+      });
+    });
+  }
+
+  var appealJumpForm = document.getElementById('appealJumpForm');
+  if (appealJumpForm) {
+    appealJumpForm.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var ip = document.getElementById('appealJumpIp').value.trim();
+      if (!ip) {
+        document.getElementById('appealJumpIp').focus();
+        return;
+      }
+      window.location.href = '/ip/' + encodeURIComponent(ip) + '#appealBox';
+    });
+  }
 
   // tabs
   var tabs = document.querySelectorAll('.tab');

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""CRIPC 公网查询与增量同步后端（只读数据 + Ed25519 签名文件静态读取）。
+"""CRIPC 公网查询、增量同步、社区联防上报与误判申诉后端（不持有签名私钥）。
 
 安全模型：
-- 本进程以 www 用户运行，只读访问数据与快照目录，绝不读取或加载 Ed25519 私钥。
+- 本进程以 www 用户运行，只读访问发布库与快照目录，绝不读取或加载 Ed25519 私钥。
 - 增量哈希链由 root 流水线离线签名 delta_head 锚定，客户端对每条 payload 原始字符串做 SHA-256 链式校验。
-- 除内网推送端点（需共享 Bearer Token）外全部为只读 GET。
+- 社区上报与误判申诉仅写入沙箱子目录 data/community 与 data/appeals，须经 root 签名流水线重新聚合并签名
+  后才进入对外发布快照与 delta 链；社区晋升需 >=3 个独立 ASN 投票。
 """
 import argparse
 import bisect
@@ -20,7 +21,12 @@ from urllib.parse import urlparse, parse_qs
 
 import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "pipeline"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cocode_official as co  # noqa: E402
+import feed_geo  # noqa: E402
+from community import CommunityService  # noqa: E402
+from appeals import AppealService  # noqa: E402
+from profile_page import ProfileBuilder  # noqa: E402
 
 CATEGORIES = ["webattack", "c2", "scanner", "drop-cidr", "tor-exit"]
 SID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,32}$")
@@ -218,9 +224,12 @@ class DeltaStore:
         cats_hit = [x["category"] for x in out_entries]
         return {
             "ok": True, "found": bool(out_entries), "ip": ip_canon, "max_score": max_score,
+            "reputation_score": max(0, min(100, 100 - max_score)) if out_entries else 100,
+            "block_in_balanced": any(x.get("block_in_balanced") for x in out_entries),
             "categories": cats_hit, "entries": out_entries,
             "is_tor_exit": "tor-exit" in cats_hit,
             "portal_url": "https://cripc.kuma2.cn/?ip=" + ip_canon,
+            "detail_url": "/ip/" + ip_canon,
         }
 
     def get_delta_since(self, since):
@@ -279,7 +288,9 @@ class RateLimiter:
 
 
 class CRIPCServerApp:
-    def __init__(self, data_dir, feed_dir, inbox_token="", rate_limits=None):
+    def __init__(self, data_dir, feed_dir, inbox_token="", rate_limits=None,
+                 city_mmdb_path="/www/server/kwaf/geoip/dbip-city-lite.mmdb",
+                 asn_mmdb_path=None, enable_community=True):
         self.data_dir = data_dir
         self.feed_dir = feed_dir
         self.store = DeltaStore(data_dir)
@@ -288,9 +299,37 @@ class CRIPCServerApp:
         self.inbox_dir = os.path.join(data_dir, "inbox")
         os.makedirs(self.inbox_dir, exist_ok=True)
         self.cf_only = [ipaddress.ip_network(c) for c in co.FALLBACK_CF_V4 + co.FALLBACK_CF_V6]
-        self.rl_cfg = {"lookup_per_min": 60, "kwaf_delta_min_gap": 60, "public_delta_min_gap": 300}
+        self.rl_cfg = {
+            "lookup_per_min": 60, "kwaf_delta_min_gap": 60, "public_delta_min_gap": 300,
+            "report_per_min": 20, "revoke_per_min": 20, "report_status_per_min": 60,
+            "batch_per_min": 15, "profile_api_per_min": 90, "profile_html_per_min": 120,
+            "appeal_preflight_per_min": 30, "appeal_status_per_min": 60,
+        }
         if rate_limits:
             self.rl_cfg.update(rate_limits)
+
+        if asn_mmdb_path is None:
+            asn_mmdb_path = os.path.join(data_dir, "upstream_cache", "dbip-asn-lite.mmdb")
+        city_in_cache = os.path.join(data_dir, "upstream_cache", "dbip-city-lite.mmdb")
+        if city_mmdb_path == "/www/server/kwaf/geoip/dbip-city-lite.mmdb" and os.path.exists(city_in_cache):
+            city_mmdb_path = city_in_cache
+        self.asn_store = feed_geo.ASNStore(asn_mmdb_path)
+        self.geo_store = feed_geo.GeoStore(city_mmdb_path, asn_store=self.asn_store)
+        self.community = CommunityService(
+            os.path.join(data_dir, "community"), asn_lookup=self.asn_store.lookup_asn
+        )
+        self.appeals = AppealService(
+            os.path.join(data_dir, "appeals"), os.path.join(data_dir, "community"),
+            pepper=self.community.pepper,
+        )
+        self.profile = ProfileBuilder(
+            self.store, asn_store=self.asn_store, geo_store=self.geo_store,
+            history_path=os.path.join(data_dir, "history", "ip_history.json"),
+            community_svc=self.community, appeal_svc=self.appeals,
+        )
+        self.enable_community = bool(enable_community)
+        if self.enable_community:
+            self.community.start()
 
     def client_ip(self, handler):
         real_ip = handler.headers.get("X-Real-IP") or (handler.client_address[0] if handler.client_address else "0.0.0.0")
@@ -340,6 +379,66 @@ class CRIPCServerApp:
         except ValueError:
             return 400, {"ok": False, "error": "invalid since parameter (must be non-negative integer)"}
         return self.store.get_delta_since(since)
+
+    def _rl_ok(self, scope, cip, limit):
+        ok, retry = self.rl.check_window(scope, cip, limit, 60)
+        if not ok:
+            return False, {"ok": False, "error": "rate_limited", "retry_after": retry, "retry_after_sec": retry}
+        return True, None
+
+    def handle_report(self, body_bytes, cip):
+        ok, err = self._rl_ok("report", cip, self.rl_cfg["report_per_min"])
+        if not ok:
+            return 429, err
+        return self.community.handle_report(body_bytes, cip)
+
+    def handle_revoke(self, body_bytes, cip):
+        ok, err = self._rl_ok("revoke", cip, self.rl_cfg["revoke_per_min"])
+        if not ok:
+            return 429, err
+        return self.community.handle_revoke(body_bytes, cip)
+
+    def handle_report_status(self, body_bytes, cip):
+        ok, err = self._rl_ok("rstatus", cip, self.rl_cfg["report_status_per_min"])
+        if not ok:
+            return 429, err
+        return self.community.handle_status(body_bytes, cip)
+
+    def handle_appeal(self, body_bytes, cip):
+        return self.appeals.submit(body_bytes, cip)
+
+    def handle_appeal_preflight(self, qs, cip):
+        ok, err = self._rl_ok("apre", cip, self.rl_cfg["appeal_preflight_per_min"])
+        if not ok:
+            return 429, err
+        ip = (qs.get("ip") or [""])[0].strip()
+        return self.appeals.preflight(ip)
+
+    def handle_appeal_status(self, qs, cip):
+        ok, err = self._rl_ok("astat", cip, self.rl_cfg["appeal_status_per_min"])
+        if not ok:
+            return 429, err
+        return self.appeals.status(qs)
+
+    def handle_batch_lookup(self, body_bytes, cip):
+        try:
+            payload = json.loads(body_bytes.decode("utf-8"))
+        except Exception:
+            return 400, {"ok": False, "error": "invalid JSON"}
+        return self.profile.batch_lookup(payload, cip, self.rl.check_window)
+
+    def handle_profile_api(self, ip_part, cip):
+        ok, err = self._rl_ok("papi", cip, self.rl_cfg["profile_api_per_min"])
+        if not ok:
+            return 429, err
+        try:
+            ipaddress.ip_address(ip_part)
+        except ValueError:
+            return 400, {"ok": False, "error": "invalid IP address"}
+        prof = self.profile.build_profile(ip_part)
+        if prof is None:
+            return 404, {"ok": False, "error": "not found"}
+        return 200, prof
 
     def handle_push_official(self, body_bytes, headers):
         if not self.inbox_token:
@@ -401,12 +500,25 @@ class CRIPCServerApp:
 def make_handler(app):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
-        server_version = "CRIPC/1.0"
+        server_version = "CRIPC/1.1"
 
         def log_message(self, fmt, *args):
-            # 简洁访问日志输出到 stdout（由 journald 收集），减少高并发开销可在此限流
+            # 简洁访问日志输出到 stdout（由 journald 收集）
             sys.stdout.write("%s - %s\n" % (self.client_address[0] if self.client_address else "-", fmt % args))
             sys.stdout.flush()
+
+        def _send_html(self, status, html_text):
+            body = html_text.encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cache-Control", "public, max-age=30")
+            self.end_headers()
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
 
         def _send_json(self, status, obj, extra_headers=None):
             body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -442,24 +554,64 @@ def make_handler(app):
             if path == "/api/delta":
                 code, obj = app.handle_delta(qs, self.headers, cip)
                 return self._send_json(code, obj)
+            if path == "/api/appeal/preflight":
+                code, obj = app.handle_appeal_preflight(qs, cip)
+                return self._send_json(code, obj)
+            if path == "/api/appeal/status":
+                code, obj = app.handle_appeal_status(qs, cip)
+                return self._send_json(code, obj)
+            if path.startswith("/api/ip/"):
+                ip_part = path[len("/api/ip/"):].strip()
+                code, obj = app.handle_profile_api(ip_part, cip)
+                return self._send_json(code, obj)
+            if path.startswith("/ip/") and not path.startswith("/ip//"):
+                ip_part = path[len("/ip/"):].strip()
+                ok, _ = app.rl.check_window("phtml", cip, app.rl_cfg["profile_html_per_min"], 60)
+                if not ok:
+                    return self._send_html(429, "<html><meta charset='utf-8'><body><h3>查询过于频繁，请稍后再试</h3></body></html>")
+                prof = app.profile.build_profile(ip_part) if ip_part else None
+                if prof is None:
+                    return self._send_html(404, "<!DOCTYPE html><html lang='zh-CN'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>未找到该 IP 档案 - CRIPC</title><body style='font-family:sans-serif;padding:3rem;text-align:center'><h2>未找到该 IP 的信誉档案</h2><p>请确认 URL 中的 IP 地址格式正确。</p><p><a href='/'>返回 CRIPC 门户首页</a></p></body></html>")
+                return self._send_html(200, app.profile.render_html(prof))
             if path.startswith("/api/"):
                 return self._send_json(404, {"ok": False, "error": "not_found"})
             return self._send_json(404, {"ok": False, "error": "use /api/* endpoints or https://cripc.kuma2.cn/"})
 
         def do_POST(self):
             parsed = urlparse(self.path)
-            if parsed.path == "/api/report":
-                return self._send_json(501, {"ok": False, "error": "community_report_not_open_in_phase_1", "phase_planned": 2, "note": "社区 Opt-in 匿名上报将在第二期开放，届时默认关闭、用户自愿勾选"})
-            if parsed.path != "/api/internal/push-official":
+            cip = app.client_ip(self)
+            route = parsed.path
+            if route == "/api/report":
+                max_b = 1024 * 1024
+            elif route in ("/api/report/revoke", "/api/report/status"):
+                max_b = 256 * 1024
+            elif route == "/api/lookup/batch":
+                max_b = 128 * 1024
+            elif route == "/api/appeal":
+                max_b = 64 * 1024
+            elif route == "/api/internal/push-official":
+                max_b = 8 * 1024 * 1024
+            else:
                 return self._send_json(404, {"ok": False, "error": "not_found"})
             try:
                 length = int(self.headers.get("Content-Length") or "0")
             except ValueError:
                 return self._send_json(400, {"ok": False, "error": "bad Content-Length"})
-            if length <= 0 or length > 8 * 1024 * 1024:
+            if length <= 0 or length > max_b:
                 return self._send_json(413, {"ok": False, "error": "invalid Content-Length"})
             body = self.rfile.read(length)
-            code, obj = app.handle_push_official(body, self.headers)
+            if route == "/api/report":
+                code, obj = app.handle_report(body, cip)
+            elif route == "/api/report/revoke":
+                code, obj = app.handle_revoke(body, cip)
+            elif route == "/api/report/status":
+                code, obj = app.handle_report_status(body, cip)
+            elif route == "/api/lookup/batch":
+                code, obj = app.handle_batch_lookup(body, cip)
+            elif route == "/api/appeal":
+                code, obj = app.handle_appeal(body, cip)
+            else:
+                code, obj = app.handle_push_official(body, self.headers)
             return self._send_json(code, obj)
 
     return Handler
@@ -479,10 +631,13 @@ def main():
     ap.add_argument("--data-dir", default="/www/server/cripc/data")
     ap.add_argument("--feed-dir", default="/www/wwwroot/cripc.kuma2.cn/feed/v1")
     ap.add_argument("--inbox-token-file", default="/www/server/cripc/keys/inbox_token")
+    ap.add_argument("--city-mmdb", default="/www/server/kwaf/geoip/dbip-city-lite.mmdb")
+    ap.add_argument("--asn-mmdb", default="")
     args = ap.parse_args()
     host, port_s = args.listen.rsplit(":", 1)
     token = load_token(args.inbox_token_file)
-    app = CRIPCServerApp(args.data_dir, args.feed_dir, inbox_token=token)
+    app = CRIPCServerApp(args.data_dir, args.feed_dir, inbox_token=token,
+                         city_mmdb_path=args.city_mmdb, asn_mmdb_path=(args.asn_mmdb or None))
     app.store._reload_if_needed()
     srv = ThreadingHTTPServer((host, int(port_s)), make_handler(app))
     srv.daemon_threads = True

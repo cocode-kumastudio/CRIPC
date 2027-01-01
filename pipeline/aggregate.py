@@ -24,6 +24,9 @@ import time
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+_srv_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "server")
+if os.path.isdir(_srv_dir) and _srv_dir not in sys.path:
+    sys.path.insert(0, _srv_dir)
 import cocode_official as co  # noqa: E402
 import ed25519_compat as ec  # noqa: E402
 
@@ -196,7 +199,8 @@ def cidr_overlaps_any(net, other_nets):
     return False
 
 
-def build_items(feed_observations, ipsum_votes, official_items, excluded_nets, whitelist_nets, now_ts, failed_sources=None, prev_items=None):
+def build_items(feed_observations, ipsum_votes, official_items, excluded_nets, whitelist_nets, now_ts, failed_sources=None, prev_items=None,
+                community_web=None, community_scan=None, suppressed_ips=None, suppressed_nets=None):
     """核心纯函数：把各源观测合成 5 个分类的最终条目字典 {(cat, value): entry}。
 
     feed_observations: {source_key: set(values)}
@@ -209,8 +213,25 @@ def build_items(feed_observations, ipsum_votes, official_items, excluded_nets, w
     items = {}
     now_ts = int(now_ts)
 
+    community_web = community_web or {}
+    community_scan = community_scan or {}
+    suppressed_ips = set(suppressed_ips or set())
+    suppressed_nets = list(suppressed_nets or [])
+
+    def is_suppressed_value(val):
+        try:
+            addr = ipaddress.ip_address(str(val).split("/")[0])
+        except ValueError:
+            return False
+        if "/" not in str(val) and str(val) in suppressed_ips:
+            return True
+        for n in suppressed_nets:
+            if n.version == addr.version and addr in n:
+                return True
+        return False
+
     def is_allowed_ip(ip):
-        return co.ip_is_safe(ip, excluded_nets, whitelist_nets)
+        return (not is_suppressed_value(ip)) and co.ip_is_safe(ip, excluded_nets, whitelist_nets)
 
     # 1) 投票到 webattack / scanner 各源
     web_votes = {}  # ip -> {source: base_score}
@@ -234,6 +255,11 @@ def build_items(feed_observations, ipsum_votes, official_items, excluded_nets, w
         if is_allowed_ip(ip):
             web_votes.setdefault(ip, {})["cocode-official"] = o["score"]
 
+    # 社区联防投票高分池（>=3 独立 ASN 交叉复现产物）
+    for ip, ce in community_web.items():
+        if is_allowed_ip(ip):
+            web_votes.setdefault(ip, {})["community"] = int(ce.get("score") or 0)
+
     for ip, sv in web_votes.items():
         scores = sorted(sv.values(), reverse=True)
         base = scores[0]
@@ -256,16 +282,25 @@ def build_items(feed_observations, ipsum_votes, official_items, excluded_nets, w
             evid_parts.append("外部源: " + ", ".join(ext_names))
         if n_votes >= 3:
             evid_parts.append("IPsum %d 个黑名单共现" % n_votes)
+        if "community" in distinct_sources and ip in community_web:
+            evid_parts.append(community_web[ip].get("evidence") or "社区联防交叉复现")
         last_seen = now_ts
         ttl = 7 * 86400
         if distinct_sources == ["cocode-official"] and ip in official_items:
             last_seen = official_items[ip]["last_seen"]
+        elif distinct_sources == ["community"] and ip in community_web:
+            last_seen = int(community_web[ip].get("last_seen") or now_ts)
+            ttl = 86400
         first_seen = min(official_items[ip]["first_seen"], last_seen) if ip in official_items else last_seen - 86400
         items[("webattack", ip)] = {
             "value": ip, "score": score, "sources": distinct_sources,
             "evidence": "；".join(evid_parts)[:240] or "多源交叉验证",
             "first_seen": int(first_seen), "last_seen": int(last_seen), "expires_at": int(last_seen + ttl),
         }
+
+    for ip, cs in community_scan.items():
+        if is_allowed_ip(ip):
+            scanner_votes.setdefault(ip, {})[str((cs.get("sources") or ["community-scanner"])[0])] = int(cs.get("score") or 55)
 
     for ip, sv in scanner_votes.items():
         scores = sorted(sv.values(), reverse=True)
@@ -289,7 +324,7 @@ def build_items(feed_observations, ipsum_votes, official_items, excluded_nets, w
             net = ipaddress.ip_network(cidr, strict=False)
         except ValueError:
             continue
-        if net.is_private or cidr_overlaps_any(net, excluded_nets) or cidr_overlaps_any(net, whitelist_nets):
+        if is_suppressed_value(str(net)) or net.is_private or cidr_overlaps_any(net, excluded_nets) or cidr_overlaps_any(net, whitelist_nets):
             continue
         items[("drop-cidr", str(net))] = {
             "value": str(net), "score": 95, "sources": ["spamhaus-drop"],
@@ -638,8 +673,55 @@ class PipelineRunner:
                 old_items_map[(cat, val)] = entry
         prev_seq = int(prev_state.get("seq") or 0)
 
+        # ASN 库按月离线缓存（用于上报节点 ASN 投票与档案归属），失败不影响主流程
+        try:
+            import feed_geo
+            feed_geo.ensure_asn_mmdb(self.cache_dir, now_ts=now_ts, fetch_fn=self.fetch_fn)
+            feed_geo.ensure_city_mmdb(self.cache_dir)
+        except Exception:
+            pass
+
         official_items = self._load_official_inputs(now_ts, excluded_nets, whitelist_nets)
-        fresh_items = build_items(feed_obs, ipsum_votes, official_items, excluded_nets, whitelist_nets, now_ts, prev_items=old_items_map)
+        community_web, community_scan, community_meta = {}, {}, {}
+        try:
+            from community import compute_community_feed
+            c_state = self._read_json_file(os.path.join(self.data_dir, "community", "state.json"), None)
+            if isinstance(c_state, dict):
+                c_feed = compute_community_feed(c_state, now_ts, quarantined_set=None, quarantined_nets=None)
+                community_web = c_feed.get("webattack") or {}
+                community_scan = c_feed.get("scanner") or {}
+                community_meta = c_feed.get("meta") or {}
+        except Exception as _ce:
+            status["community_load_note"] = str(_ce)[:120]
+
+        suppressed_ips, suppressed_nets = set(), []
+        try:
+            from appeals import load_active_suppressions
+            suppressed_ips, suppressed_nets = load_active_suppressions(
+                os.path.join(self.data_dir, "appeals", "appeals.json"), now_ts=now_ts
+            )
+        except Exception as _ae:
+            status["appeal_load_note"] = str(_ae)[:120]
+
+        # 申诉隔离名单同样作用于社区投票（立即剔除被申诉隔离的 IP）
+        if suppressed_ips or suppressed_nets:
+            tmp_comm = {"votes": [], "held_ips": {}}
+            c_state = self._read_json_file(os.path.join(self.data_dir, "community", "state.json"), {})
+            tmp_comm["votes"] = (c_state or {}).get("votes") or []
+            tmp_comm["held_ips"] = (c_state or {}).get("held_ips") or {}
+            try:
+                from community import compute_community_feed as _ccf
+                cf2 = _ccf(tmp_comm, now_ts, quarantined_set=suppressed_ips, quarantined_nets=suppressed_nets)
+                community_web = cf2.get("webattack") or {}
+                community_scan = cf2.get("scanner") or {}
+            except Exception:
+                pass
+
+        fresh_items = build_items(
+            feed_obs, ipsum_votes, official_items, excluded_nets, whitelist_nets, now_ts,
+            prev_items=old_items_map, community_web=community_web, community_scan=community_scan,
+            suppressed_ips=suppressed_ips, suppressed_nets=suppressed_nets,
+        )
         prev_hash = prev_state.get("head_hash") or GENESIS_HASH
 
         new_items = apply_failover_and_ttl(old_items_map, fresh_items, failed_sources, now_ts)
@@ -712,12 +794,69 @@ class PipelineRunner:
         atomic_write_bytes(state_path, json.dumps(state_obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8"), 0o644)
         atomic_write_bytes(status_path, json.dumps(status, ensure_ascii=False, indent=2).encode("utf-8"), 0o644)
 
+        # 信誉历史账本（供第三期档案页曲线/时间线使用，仅记录发生变化的 IP 与首次观测点）
+        try:
+            self._update_ip_history(records, new_items, now_ts)
+        except Exception:
+            pass
+
         return {
             "ok": True, "seq": next_seq, "min_seq": min_seq_for_head, "head_hash": next_hash,
             "delta_changes": len(records),
             "counts": {cat: files_manifest[cat]["count"] for cat in CATEGORIES},
             "official_unique_ips": len(official_items),
+            "community_webattack": len(community_web),
+            "suppressed_count": len(suppressed_ips),
         }
+
+
+    def _update_ip_history(self, records, new_items, now_ts):
+        hist_dir = os.path.join(self.data_dir, "history")
+        os.makedirs(hist_dir, exist_ok=True)
+        hpath = os.path.join(hist_dir, "ip_history.json")
+        hist = self._read_json_file(hpath, {})
+        if not isinstance(hist, dict):
+            hist = {}
+        touched = set()
+        for rec in records:
+            # rec: (seq, prev_hash, hash, payload_str)
+            try:
+                pj = json.loads(rec[3])
+            except Exception:
+                continue
+            val = str(pj.get("value") or "")
+            op = pj.get("op")
+            if not val or "/" in val:
+                continue
+            if op == "del":
+                hist.setdefault(val, []).append([now_ts, "del", 0, "移出已发布库"])
+            else:
+                e = pj.get("entry") or {}
+                srcs = ",".join(e.get("sources") or [])[:80]
+                arr = hist.setdefault(val, [])
+                last_pt = arr[-1] if arr else None
+                if not last_pt or last_pt[2] != int(e.get("score") or 0):
+                    hist_kind = "add" if not arr else "change"
+                    arr.append([now_ts, hist_kind, int(e.get("score") or 0), srcs])
+            touched.add(val)
+        # 为当前在库但尚无历史记录的条目写入基线点（只写一次）
+        seeded = 0
+        for (cat, val), e in new_items.items():
+            if "/" in val or val in hist:
+                continue
+            hist[val] = [[int(e.get("first_seen") or now_ts), "add", int(e.get("score") or 0), ",".join(e.get("sources") or [])[:80]]]
+            seeded += 1
+            if seeded >= 4000:
+                break
+        # 修剪过老/过长条目
+        if len(hist) > 80000:
+            keys_by_last = sorted(hist.keys(), key=lambda k: hist[k][-1][0] if hist[k] else 0)
+            for k in keys_by_last[:len(hist) - 60000]:
+                hist.pop(k, None)
+        for k, arr in hist.items():
+            if len(arr) > 80:
+                hist[k] = arr[-80:]
+        atomic_write_bytes(hpath, json.dumps(hist, ensure_ascii=False, separators=(",", ":")).encode("utf-8"), 0o644)
 
 
 def base64_encode(b):

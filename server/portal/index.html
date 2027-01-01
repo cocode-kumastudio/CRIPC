@@ -6,7 +6,7 @@
   <title>CRIPC · Cocode Risk IP Center — 酷码工作室旗下开源风险 IP 情报库</title>
   <meta name="description" content="CRIPC（Cocode Risk IP Center）是酷码工作室旗下的开源风险 IP 情报中心。全明文可审计、Ed25519 签名分发、多源交叉与分级防误伤，永久 100% 免费。">
   <link rel="icon" href="assets/favicon.png" type="image/png">
-  <link rel="stylesheet" href="assets/style.css?v=20270101c">
+  <link rel="stylesheet" href="assets/style.css?v=20270101d">
 </head>
 <body>
   <header class="site-header">
@@ -17,8 +17,11 @@
       <nav class="main-nav" aria-label="主导航">
         <a href="#stats">实时概览</a>
         <a href="#lookup">IP 查询</a>
+        <a href="#batch">批量查询</a>
         <a href="#feeds">订阅下载</a>
         <a href="#integration">接入指南</a>
+        <a href="#community">社区联防</a>
+        <a href="#appeal">误判申诉</a>
         <a href="#sources">数据源</a>
         <a class="nav-out" href="https://waf.kuma2.cn/" target="_blank" rel="noopener">KWAF 官网 ↗</a>
       </nav>
@@ -84,8 +87,28 @@
             <input type="text" id="lookupInput" placeholder="输入 IPv4 或 IPv6 地址，例如 185.220.101.1" autocomplete="off" spellcheck="false" maxlength="64">
             <button type="submit" class="btn btn-primary" id="lookupBtn">查询信誉</button>
           </form>
-          <div class="lookup-hint">支持深链分享：<code>https://cripc.kuma2.cn/?ip=1.2.3.4</code> · 查询结果实时读取本节点已签名同步的数据库</div>
+          <div class="lookup-hint">支持深链分享：<code>https://cripc.kuma2.cn/?ip=1.2.3.4</code> 或独立档案页 <code>https://cripc.kuma2.cn/ip/1.2.3.4</code> · 查询结果实时读取本节点已签名同步的数据库</div>
           <div id="lookupResult" class="lookup-result" hidden></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-sky" id="batch">
+      <div class="wrap">
+        <div class="sec-head">
+          <h2>免费公开批量查询 API</h2>
+          <p>一次提交 1～50 个 IP，永久免费开放。每来源 IP 每分钟最多 15 次请求、每日最多查询 600 个有效 IP，请公平调用。</p>
+        </div>
+        <div class="lookup-box">
+          <form id="batchForm" class="batch-form">
+            <textarea id="batchInput" rows="5" placeholder="每行一个 IP，或用逗号/空格分隔，单次最多 50 个。例如：&#10;185.220.101.1&#10;8.8.8.8" spellcheck="false"></textarea>
+            <div class="batch-actions">
+              <button type="submit" class="btn btn-primary" id="batchBtn">批量查询</button>
+              <span class="muted" id="batchQuota">配额：15 次/分钟 · 600 IP/日</span>
+            </div>
+          </form>
+          <div class="lookup-hint">开发者可直接调用：<code>POST /api/lookup/batch</code>，请求体 <code>{"ips":["1.2.3.4"]}</code>，返回 <code>reputation_score</code>（信誉分，越高越安全）与 <code>portal_url</code>。</div>
+          <div id="batchResult" class="lookup-result" hidden></div>
         </div>
       </div>
     </section>
@@ -171,6 +194,56 @@ iptables -I INPUT -m set --match-set cripc_high src -j DROP</pre>
       </div>
     </section>
 
+    <section class="section" id="community">
+      <div class="wrap">
+        <div class="sec-head">
+          <h2>Opt-in 社区匿名联防上报网络</h2>
+          <p>KWAF 节点站长自愿开启的匿名联防上报计划。<strong>默认不勾选、绝不自动开启</strong>，数据边界完全透明。</p>
+        </div>
+        <div class="grid-2">
+          <div class="callout">
+            <strong>严格的三字段隐私边界</strong>
+            <ul>
+              <li>客户端仅上报三项字段：<code>ip</code>（攻击来源 IP）、<code>sig</code>（攻击类别或脱敏 CRS 高置信规则 ID）、<code>ts</code>（攻击时间戳）。</li>
+              <li><strong>绝不上报</strong>目标域名、完整 URI 与参数、User-Agent、Cookie、POST 正文；服务端对请求中夹带的其它字段直接忽略、永不落盘。</li>
+              <li>节点身份以随机 UUID 与密钥派生加盐 HMAC 指纹保存，secret 仅保存摘要；公开接口只展示脱敏规则族与 ASN 投票计数，不公开节点身份。</li>
+            </ul>
+          </div>
+          <div class="callout">
+            <strong>跨 ASN 交叉投票与一键退出撤销</strong>
+            <ul>
+              <li>同一 IP 需 <strong>≥3 个互不关联 ASN 的独立节点</strong>在 24 小时内报告同类高危攻击，才晋升进入 <code>webattack</code> 高分池；同 ASN 多开节点只算 1 票。</li>
+              <li>防刷配额：单节点 ≤500 条/小时、同一 IP 24 小时内只计一次；10 分钟异常爆发与单 IP 刷票轰炸自动熔断或挂起。</li>
+              <li>加入方式：升级 KWAF 至 <code>v27.3.0+</code>，在面板 <strong>封禁与白名单 → 社区共享计划</strong> 卡片中主动勾选开启；本地保留历史上报记录，随时可「退出并撤销未过期上报」，服务端立即移除本节点全部未过期投票贡献。</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="sec-head" id="appeal" style="margin-top:2.6rem">
+          <h2>公开误判申诉与信誉恢复闭环</h2>
+          <p>不隐藏证据、不设置申诉门槛。自动核验通过后立即进入隔离降权名单，并通过签名 <code>del</code> 增量在全部分类中移除该 IP。</p>
+        </div>
+        <div class="grid-3">
+          <div class="card-plain">
+            <h3>方式 A · IP 令牌文件（最快）</h3>
+            <p>在目标 IP 的 Web 根目录放置 <code>/.well-known/cripc-appeal.txt</code>。系统<strong>直连该公网 IP:80</strong>（不解析域名、不跟随跳转，杜绝 SSRF）核验令牌，秒级自动通过。</p>
+          </div>
+          <div class="card-plain">
+            <h3>方式 B · 域名 TXT + A 绑定</h3>
+            <p>为域名添加指定 <code>TXT</code> 令牌，且该域名 <code>A</code> 记录直接解析到目标 IP。两者同时满足即自动核验通过，立即降权隔离。</p>
+          </div>
+          <div class="card-plain">
+            <h3>方式 C · 官方爬虫 FCrDNS / 人工复核</h3>
+            <p>搜索引擎爬虫自动做 PTR + 正向 A 回指验证（FCrDNS）。其它情况可提交业务说明进入人工复核，批准同样立即触发全量同步下架。</p>
+          </div>
+        </div>
+        <form id="appealJumpForm" class="appeal-jump-form">
+          <input type="text" id="appealJumpIp" placeholder="输入你的 IP，进入其独立档案页提交误判申诉" maxlength="64" spellcheck="false">
+          <button type="submit" class="btn btn-primary">前往提交申诉</button>
+        </form>
+      </div>
+    </section>
+
     <section class="section section-sky" id="sources">
       <div class="wrap">
         <div class="sec-head">
@@ -183,7 +256,7 @@ iptables -I INPUT -m set --match-set cripc_high src -j DROP</pre>
             <tbody id="sourcesBody"><tr><td colspan="5" class="muted center">加载中...</td></tr></tbody>
           </table>
         </div>
-        <p class="src-note">已明确排除：GreenSnow（严禁转载）、DShield（CC BY-NC-SA 限制）、Data-Shield（GPL-3.0 传染性）、FireHOL 聚合（上游权属混合）、MyIP.ms、BotScout 以及 Feodo 公开静态过期表（详见仓库 <code>SOURCES.md</code>）。</p>
+        <p class="src-note">已明确排除：GreenSnow（严禁转载）、DShield（CC BY-NC-SA 限制）、Data-Shield（GPL-3.0 传染性）、FireHOL 聚合（上游权属混合）、MyIP.ms、BotScout 以及 Feodo 公开静态过期表（详见仓库 <code>SOURCES.md</code>）。<br>IP 地理位置与 ASN 网络归属数据来自 <a href="https://db-ip.com/" target="_blank" rel="noopener">DB-IP</a>（CC BY 4.0 许可），本地离线读取，不向第三方发送查询请求。</p>
       </div>
     </section>
   </main>
@@ -198,11 +271,13 @@ iptables -I INPUT -m set --match-set cripc_high src -j DROP</pre>
         <div class="fl-title">链接</div>
         <a href="https://waf.kuma2.cn/" target="_blank" rel="noopener">KWAF 智能防护系统</a>
         <a href="/feed/v1/manifest.json">订阅清单</a>
+        <a href="#appeal">误判申诉通道</a>
+        <a href="https://db-ip.com/" target="_blank" rel="noopener">归属数据 © DB-IP (CC BY 4.0)</a>
         <a href="https://github.com/cocode-kumastudio/CRIPC" target="_blank" rel="noopener">GitHub 开源仓库</a>
       </div>
     </div>
-    <div class="wrap footer-bottom">© Cocode Risk IP Center · 酷码工作室旗下品牌 · 数据 CC BY 4.0 / 代码 Apache-2.0</div>
+    <div class="wrap footer-bottom">© Cocode Risk IP Center · 酷码工作室旗下品牌 · 数据 CC BY 4.0 / 代码 Apache-2.0 · Geo/ASN Attribution: DB-IP.com</div>
   </footer>
-  <script src="assets/app.js?v=20270101c"></script>
+  <script src="assets/app.js?v=20270101d"></script>
 </body>
 </html>

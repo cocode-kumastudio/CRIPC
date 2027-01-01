@@ -34,3 +34,10 @@ CRIPC 坚持「能合法再分发、持续更新、来源可追溯」的选源�
 
 - CRIPC **自有情报**（`cocode-official` 信号）与 CRIPC **评分/编译/投票计算结果**：**CC BY 4.0**（署名 `Cocode Risk IP Center (https://cripc.kuma2.cn/)`）。
 - 上游原始 IP/CIDR 事实数据：遵循各上游自身许可证；使用者在重新打包分发含上游原始条目的快照时，需保留对相应上游的署名（CC BY 4.0 与 Unlicense 均允许与上游署名并存）。
+- **社区联防上报数据（第二期，source key `community` / `community-scanner` / `community-xss`）**：来自站长自愿开启 Opt-in 上报并经 ≥3 个独立 ASN 交叉复现投票编译产生的情报，版权归酷码工作室，按 **CC BY 4.0** 发布；仅包含 IP、脱敏攻击类别/规则族与时间戳。
+
+## 四、IP 归属与地理数据署名（第三期档案页与 ASN 投票）
+
+- **DB-IP**（`https://db-ip.com/`，数据库文件 `dbip-asn-lite.mmdb` 与本地已有的 `dbip-city-lite.mmdb`）：遵循 **CC BY 4.0**（Creative Commons Attribution 4.0 International）许可。
+- 使用位置：档案页 `/ip/<addr>` 的国家/城市/ASN/机房归属展示、社区上报节点源 IP 的 ASN 归类（用于跨 ASN 投票，不把上报者 IP 明文持久化）。
+- 使用方式：服务器本地离线读取 MMDB，不向上游 API 发送 IP 查询请求；门户页脚、档案页页脚与 `SOURCES.md` 均已展示 `DB-IP` 链接署名。

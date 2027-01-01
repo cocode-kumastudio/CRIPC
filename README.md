@@ -67,6 +67,43 @@ curl -fsSL "https://cripc.kuma2.cn/api/delta?since=0"
 ```
 
 
+### 4. 第二/三期公开接口（社区联防上报、撤销、档案与申诉）
+
+所有接口永久免费。社区上报与申诉均经过严格防刷/防滥用与签名流水线隔离：在线 `www` 进程不持有私钥，必须经 root 聚合流水线重新编译签名后才进入快照与增量链。
+
+```bash
+# 1) 社区联防上报（Opt-in，仅 ip / sig / ts 三项；其它夹带字段服务端一律忽略不落盘）
+curl -X POST https://cripc.kuma2.cn/api/report \
+  -H "Content-Type: application/json" -H "User-Agent: KWAF-CRIPC/27.3.0" \
+  -d '{"node_id":"<UUIDv4>","node_secret":"<64位hex>","reports":[{"ip":"1.2.3.4","sig":"sqli","ts":1800000000}]}'
+
+# 2) 节点上报状态查询 / 一键退出并撤销未过期上报贡献
+curl -X POST https://cripc.kuma2.cn/api/report/status -H "Content-Type: application/json" \
+  -d '{"node_id":"<UUIDv4>","node_secret":"<64位hex>"}'
+curl -X POST https://cripc.kuma2.cn/api/report/revoke -H "Content-Type: application/json" \
+  -d '{"node_id":"<UUIDv4>","node_secret":"<64位hex>"}'
+
+# 3) 免费公开批量查询（1~50 个 IP/次，15 次/分钟，600 IP/日）
+curl -X POST https://cripc.kuma2.cn/api/lookup/batch \
+  -H "Content-Type: application/json" -d '{"ips":["1.2.3.4","8.8.8.8"]}'
+
+# 4) 独立信誉档案（SEO HTML 直出 / JSON）与历史信誉曲线
+# 浏览器访问：https://cripc.kuma2.cn/ip/1.2.3.4
+curl -fsSL "https://cripc.kuma2.cn/api/ip/1.2.3.4"
+
+# 5) 误判申诉：预检令牌 -> 提交（自动核验） -> 进度查询
+curl -fsSL "https://cripc.kuma2.cn/api/appeal/preflight?ip=1.2.3.4"
+curl -X POST https://cripc.kuma2.cn/api/appeal -H "Content-Type: application/json" \
+  -d '{"ip":"1.2.3.4","type":"business_egress","verify_method":"http_token_on_ip","domain":"example.com","reason":"正常企业出口业务被误判说明（至少10字）","contact":"ops@example.com"}'
+curl -fsSL "https://cripc.kuma2.cn/api/appeal/status?id=<单号>&token=<回执Token>"
+```
+
+社区联防与申诉关键规则：
+- **隐私边界**：`sig` 仅接受 `sqli/rce/lfi/rfi/codei/xss/honeypot/scanner` 或高特异性 CRS 规则段（9301/9311/932/933/934/942/944 段与 `9411xx` XSS）；私网、保留段、公共 DNS、CF 回源与上报者自身源 IP 直接拒绝。
+- **跨 ASN 晋升门槛**：≥3 个独立 ASN 的不同节点在 24h 内报告同类攻击才进 `webattack`（同 ASN 多开只算 1 票）；`xss` 需 ≥5 ASN 且只进 `scanner` 收紧频率，绝不单独硬拦。社区条目 24h 无复现自动淘汰。
+- **防刷与撤销**：单节点 ≤500 条/小时、同一目标 24h 只计一次、10 分钟 >220 条触发节点熔断、单目标 IP 10 分钟内被 >500 个指纹集中上报自动挂起防轰炸；撤销接口在毫秒级删除本节点全部未过期投票并立即重算社区 feed。
+- **误判申诉自动核验**：支持目标 IP 直连令牌文件（防 SSRF）、域名 TXT + A 记录双绑定、官方爬虫 FCrDNS；通过后进入 14 天隔离保护并立即触发 `systemd .path` 拉起 root 流水线全分类剔除、发布签名 `del` 增量（客户端 ≤90 秒同步移除）。申诉单无回执 Token 时公开查询绝不泄露联系方式与说明原文。
+
 ## 官方信任根（Ed25519 公钥）与离线验签
 
 CRIPC 快照与增量链头使用 Ed25519 签名，私钥离线保管于官方签名机、不部署在公网 Web/API 进程上。任何人都可以独立验证下载到的情报是否真实出自官方且未被篡改：

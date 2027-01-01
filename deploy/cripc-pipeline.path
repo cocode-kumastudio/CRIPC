@@ -1,0 +1,9 @@
+[Unit]
+Description=Run CRIPC pipeline immediately when an appeal quarantine is approved
+
+[Path]
+PathChanged=/www/server/cripc/data/community/appeals_trigger
+Unit=cripc-pipeline.service
+
+[Install]
+WantedBy=multi-user.target

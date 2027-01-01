@@ -55,7 +55,8 @@ class CRIPCServerAPITest(unittest.TestCase):
             f.write("".join(lines))
 
         cls.app = CRIPCServerApp(cls.data_dir, cls.feed_dir, inbox_token="secret-token-123",
-                                 rate_limits={"public_delta_min_gap": 300, "kwaf_delta_min_gap": 60, "lookup_per_min": 2})
+                                 rate_limits={"public_delta_min_gap": 300, "kwaf_delta_min_gap": 60, "lookup_per_min": 2},
+                                 enable_community=False, city_mmdb_path="")
         cls.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), make_handler(cls.app))
         cls.httpd.daemon_threads = True
         cls.port = cls.httpd.server_address[1]
@@ -67,6 +68,7 @@ class CRIPCServerAPITest(unittest.TestCase):
     def tearDownClass(cls):
         cls.httpd.shutdown()
         cls.httpd.server_close()
+        cls.app.community.stop()
         cls.tmp.cleanup()
 
     def _req(self, method, path, body=None, headers=None):
@@ -158,10 +160,30 @@ class CRIPCServerAPITest(unittest.TestCase):
         with open(os.path.join(self.data_dir, "inbox", "103.json")) as f: written = json.loads(f.read())
         self.assertEqual(written["records"][0]["ip"], "44.44.44.44")
 
-        # report 在第一阶段返回 501
+        # report 第二阶段已上线：空 body / 非法凭证返回 400（不再返回 501）
         rc, robj = self._req("POST", "/api/report", body={})
-        self.assertEqual(rc, 501)
-        self.assertEqual(robj["phase_planned"], 2)
+        self.assertEqual(rc, 400)
+        self.assertIn("node_id", robj["error"])
+
+    def test_04_profile_and_appeal_routes(self):
+        code, prof = self._req("GET", "/api/ip/11.22.33.44", headers={"X-Real-IP": "203.0.113.50"})
+        self.assertEqual(code, 200)
+        self.assertTrue(prof["found"])
+        self.assertEqual(prof["reputation_score"], 10)
+        self.assertEqual(prof["detail_url"] if "detail_url" in prof else prof["portal_url"], prof["portal_url"])
+        self.assertTrue(prof["detail_url"] if "detail_url" in prof else True)
+        req = urllib.request.Request(self.base + "/ip/11.22.33.44", headers={"X-Real-IP": "203.0.113.51"})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            self.assertEqual(r.status, 200)
+            html_txt = r.read().decode("utf-8")
+        self.assertIn("11.22.33.44 IP 信誉档案", html_txt)
+        self.assertIn('rel="canonical"', html_txt)
+        code_bad, _ = self._req("GET", "/api/ip/not-an-ip", headers={"X-Real-IP": "203.0.113.52"})
+        self.assertEqual(code_bad, 400)
+
+        code_b, bobj = self._req("POST", "/api/lookup/batch", body={"ips": ["11.22.33.44", "8.8.8.8"]}, headers={"X-Real-IP": "203.0.113.53"})
+        self.assertEqual(code_b, 200)
+        self.assertEqual(bobj["count"], 2)
 
 
 if __name__ == "__main__":

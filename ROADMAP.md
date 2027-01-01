@@ -34,9 +34,22 @@
   - 面板「加入社区共享计划」勾选卡片：**默认不勾选（Opt-in）**，明示上报字段与隐私边界。
   - 上报者本地缓存上报历史，随时可一键退出并撤销未过期上报贡献。
 
+- **第二期上线验收记录（已完成）**：
+  - 服务端 `/api/report` 严格只接收 `ip`/`sig`/`ts` 三字段（多余字段直接拒绝），队列化内存聚合 + WAL 日志崩溃重放、加盐节点指纹与 secret SHA-256 摘要存储、500/h 配额与 24h 同目标冷却、10m 突发熔断与单目标异常爆发挂起；仅 ≥3 独立 ASN 且 ≥3 节点同类高危报告晋升 `webattack`（XSS 满 5 ASN 也只进 `scanner` 观察分类，绝不硬拦）；公共 DNS、内网/保留地址、节点自上报一律拒绝。
+  - KWAF `v27.3.0`（commit `69454b7`，tag `v27.3.0` 已发布 GitHub Release，CI 与跨机可复现构建 SHA-256 比对一致）在 38、103 双机通过面板原生自升级上线，`engine_ok=true`、`manual_bypass=false`，38 全部 27 个站点与 103 站点维持 `block` 模式；面板「加入社区共享计划」默认不勾选，开启前弹窗明示三字段隐私边界；`kwafd` 单元测试与 `-race` 通过。
+  - 103 真实 `kwafd` 上报器经本地抓包中继指向生产 `https://cripc.kuma2.cn` 实测：从 38 发起真实 SQLi 触发 CRS `942100`（403）后，`kwafd` 非阻塞队列自动上报，抓包确认每个 item **仅有 `ip`/`sig`/`ts` 三个键**（`sig=crs:942100`），不含域名、URI 参数、Cookie 或节点密钥，`/api/cripc/report/status` 不输出 `node_secret`；随后调用面板撤销接口返回 `server_revoked=1` 并关闭开关、清空本地队列与冷却。
+  - 跨 ASN 投票晋升实测：从三个不同公网 ASN（`151338`、`402169`、`154321`）的独立节点对测试目标 `36.255.223.85` 各上报 `crs:942100`（三次均 HTTP 202 且 `accepted=1`）→ 流水线合成进 `webattack`，`distinct_asn=3`、条目 `score=89`（`max_score=89`、`reputation_score=11`、均衡档 `block_in_balanced=true`）；撤销全部 3 个测试节点后流水线生成 `del` 增量（`deltas.jsonl` seq 23），38 与 103 的 `kwafd` 本地同步后 `found=false` 且 `head_hash`/`seq` 与签名 `manifest.json`（`delta_head_hash`/`seq`）完全一致，测试后社区 `votes` 归零。
+
 ## 第三期：公开 IP 信誉档案与误伤申诉闭环
 - **目标**：把「可解释、敢公开证据」做成 CRIPC 对比 AbuseIPDB 等闭源库的招牌。
-- **核心交付**：独立静态化详情页 `/ip/<addr>`（SEO 友好、可外链分享）、信誉历史曲线、证据链明细（脱敏规则族、上游证据链接、ASN/机房归属）、免费公开批量查询 API（按 IP 公平限速）、公开「误判申诉」表单（自动核验举证流量/业务性质，申诉成立后立即降权并全量同步 `delete` delta）。
+- **核心交付**：独立静态化详情页 `/ip/<addr>`（SEO 友好、可外链分享）、信誉历史曲线、证据链明细（脱敏规则族、上游证据链接、ASN/机房归属）、免费公开批量查询 API（按 IP 公平限速）、公开「误判申诉」表单（自动核验举证流量/业务性质，申诉成立后立即降权并全量同步 `del` 增量，即 delete 操作）。
+
+- **第三期上线验收记录（已完成）**：
+  - 档案页 `https://cripc.kuma2.cn/ip/<addr>`（含信誉历史曲线 `ip_history.json`、脱敏规则族证据、ASN 归属与 DB-IP CC BY 4.0 署名链接 `https://db-ip.com/`、「误判申诉」入口）公网上线，HTTP 200 且 HTML 输出经过转义防 XSS；批量查询 `/api/lookup/batch` 单次 ≤50 个 IP、按来源公平限速与每日 600 IP 配额实测生效（51 个 IP 返回 HTTP 400）。
+  - 四种申诉归属核验与防 SSRF（IP 直连令牌文件不跟随重定向、域名 TXT+A 双匹配、爬虫 FCrDNS、未通过自动转 `pending_manual`）单元测试覆盖；申诉批准后隔离 14 天并从全分类剔除，流水线写入的增量账本操作码实际为 `op="del"`（账本行格式 `hash\tprev_hash\tpayload_json`）。
+  - 线上端到端实测（目标 `1.10.247.84`，外部源 `sw-threats` 原分 62，均衡档本就不硬拦）：公开提交 `pending_manual` → root 运行 `appeal_admin.py approve` → **不手动启动流水线**，由 `cripc-pipeline.path` 监听 `appeals_trigger` 自动拉起流水线（`seq` 25→26），`deltas.jsonl` 写入 `('webattack','del',26)` → 38、103 两台 `kwafd` 同步后 `found=false` 且本地 `head_hash` 等于签名 `manifest.delta_head_hash`；清除测试隔离记录后下一轮流水线以 `upsert`（seq 27）恢复上游原条目，双机同步恢复 `found=true`。全部测试申诉记录已清除。
+  - 验收中修复一处跨用户文件属主缺陷：root CLI 原子替换 `appeals.json` 默认生成 `root:root 0640`，导致 `www` 用户运行的 API 进程读取失败并回退空表；已改为在 `os.replace` 前统一 `chown` 为目录属主（`0640`），锁文件统一 `0660`，新增跨进程可见性与不丢记录回归测试，线上实测 root 审批后 `appeals.json` 属主保持 `1000:1000` 且 API 立即返回 `status=approved`、`active_quarantine=1`。
+  - 测试期间产生的官方源临时命中记录（`38.55.159.106`）已从卫星 103 本地 `events.jsonl` 测试日志行（原地同 inode 重写，保留 `kwafd` 打开 fd）与主节点 `inbox/103.json` 一并清理并跑流水线出池；终检双机 `status.seq == lookup.seq == manifest.seq == 28` 且 `head_hash` 与签名 `delta_head_hash` 一致，两个测试 IP 本地均 `found=false`；社区 `votes=0`、申诉记录清空、`appeals.json` 属主 `www(1000)`，双机 `report_enabled=false`（保持 Opt-in 默认关闭）、`last_error` 为空。
 
 ## 第四期：全球多节点分发与边缘加速网络
 - **目标**：让国内外任何地区下载和拉增量都快、都稳。

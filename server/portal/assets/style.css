@@ -177,3 +177,18 @@ h1 span { color: var(--blue); }
   .cat-grid { grid-template-columns: repeat(3, 1fr); }
   .lookup-form { flex-direction: column; }
 }
+
+/* 第二/三期：批量查询、社区联防说明与申诉入口 */
+.lr-actions { margin-top: .8rem; display: flex; flex-wrap: wrap; gap: .5rem; }
+.grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.2rem; }
+.card-plain { background: #fff; border: 1px solid var(--line); border-radius: .6rem; padding: 1.2rem 1.3rem; }
+.card-plain h3 { margin: 0 0 .55rem; font-size: 1.02rem; }
+.card-plain p { margin: 0; color: var(--text); font-size: .88rem; line-height: 1.75; }
+.card-plain code { font-size: .8rem; background: #eff6ff; color: #1d4ed8; padding: .06rem .32rem; border-radius: .25rem; }
+.batch-form textarea { width: 100%; border: 1px solid #cbd5e1; border-radius: .5rem; padding: .85rem 1rem; font: .92rem/1.6 Consolas, Menlo, monospace; resize: vertical; background: #fff; color: #0f172a; }
+.batch-form textarea:focus { outline: 2px solid rgba(37, 99, 235, .2); border-color: #2563eb; }
+.batch-actions { margin-top: .8rem; display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
+.b-pill { display: inline-block; padding: .2rem .6rem; border-radius: 99px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.appeal-jump-form { margin-top: 1.4rem; display: flex; gap: .7rem; flex-wrap: wrap; }
+.appeal-jump-form input { flex: 1 1 280px; padding: .7rem .95rem; border: 1px solid #cbd5e1; border-radius: .45rem; font-size: .92rem; background: #fff; color: #0f172a; }
+@media (max-width: 900px) { .grid-3 { grid-template-columns: 1fr; } }
